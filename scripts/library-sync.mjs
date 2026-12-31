@@ -69,15 +69,18 @@ export async function sync({ fetchFn = fetch, gh = ghRun, options, log = console
   const failures = [];
   let uploaded = 0;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "wivlo-lib-"));
+
+  const { stdout: headSha } = await run("git", ["rev-parse", "HEAD"]);
+
   for (const release of plan) {
-    // Create git tag (gh release create requires it)
-    try { await run("git", ["tag", release.tag]); } catch { /* tag already exists */ }
-    try { await run("git", ["push", "origin", release.tag]); } catch { /* already pushed */ }
+    // Create and push git tag
+    try { await run("git", ["tag", "-f", release.tag, headSha.trim()]); } catch (e) { log(`${release.tag}: tag create: ${e.stderr || e.message}`); }
+    try { await run("git", ["push", "origin", release.tag, "--force"]); } catch (e) { log(`${release.tag}: tag push: ${e.stderr || e.message}`); }
 
     // Create release
     try {
       await gh(["release", "create", release.tag, "--title", `Model library ${release.tag}`, "--notes", "Ready-made 3D models for Wivlo, copied from the Grab3D library (CC0 1.0). Do not delete."]);
-    } catch (e) { log(`${release.tag}: create said "${e.message.slice(0, 120)}"`); }
+    } catch (e) { log(`${release.tag}: create failed: ${(e.stderr || e.stdout || e.message).slice(0, 300)}`); }
 
     // Wait until release is actually ready
     let releaseReady = false;
