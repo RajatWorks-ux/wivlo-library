@@ -70,17 +70,15 @@ export async function sync({ fetchFn = fetch, gh = ghRun, options, log = console
   let uploaded = 0;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "wivlo-lib-"));
   for (const release of plan) {
-    let justCreated = false;
     try {
       await gh(["release", "create", release.tag, "--title", `Model library ${release.tag}`, "--notes", "Ready-made 3D models for Wivlo, copied from the Grab3D library (CC0 1.0). Do not delete."]);
-      justCreated = true;
-    } catch { /* already exists */ }
-    if (justCreated) {
-      for (let i = 0; i < 10; i++) {
-        try { await gh(["release", "view", release.tag]); break; }
-        catch { await wait(1000); }
-      }
+    } catch (e) { log(`${release.tag}: create said "${e.message.slice(0, 120)}"`); }
+    let releaseReady = false;
+    for (let i = 0; i < 15; i++) {
+      try { await gh(["release", "view", release.tag]); releaseReady = true; break; }
+      catch { await wait(1000); }
     }
+    if (!releaseReady) throw new Error(`Could not verify release ${release.tag} exists. Check gh auth and tag permissions.`);
     let have = new Set();
     try { have = new Set(JSON.parse(await gh(["release", "view", release.tag, "--json", "assets"])).assets.map((a) => a.name)); } catch { have = new Set(); }
     const todo = release.assets.filter((a) => !have.has(a.name));
