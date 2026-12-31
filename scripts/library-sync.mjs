@@ -72,7 +72,13 @@ export async function sync({ fetchFn = fetch, gh = ghRun, options, log = console
   for (const release of plan) {
     let exists = true;
     try { await gh(["release", "view", release.tag]); } catch { exists = false; }
-    if (!exists) await gh(["release", "create", release.tag, "--title", `Model library ${release.tag}`, "--notes", "Ready-made 3D models for Wivlo, copied from the Grab3D library (CC0 1.0). Do not delete."]);
+    if (!exists) {
+      await gh(["release", "create", release.tag, "--title", `Model library ${release.tag}`, "--notes", "Ready-made 3D models for Wivlo, copied from the Grab3D library (CC0 1.0). Do not delete."]);
+      for (let i = 0; i < 10; i++) {
+        try { await gh(["release", "view", release.tag]); break; }
+        catch { await wait(1000); }
+      }
+    }
     let have = new Set();
     try { have = new Set(JSON.parse(await gh(["release", "view", release.tag, "--json", "assets"])).assets.map((a) => a.name)); } catch { have = new Set(); }
     const todo = release.assets.filter((a) => !have.has(a.name));
@@ -116,4 +122,4 @@ const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv
 if (isMain) {
   const options = parseArgs(process.argv.slice(2));
   sync({ options }).then((r) => { if (r.failures.length > Math.max(20, r.entries * 0.02)) { console.error("Too many files failed to copy."); process.exit(1); } }).catch((e) => { console.error(e.message); process.exit(1); });
-}
+}   
