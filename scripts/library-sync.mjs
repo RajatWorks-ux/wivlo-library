@@ -70,10 +70,12 @@ export async function sync({ fetchFn = fetch, gh = ghRun, options, log = console
   let uploaded = 0;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "wivlo-lib-"));
   for (const release of plan) {
-    let exists = true;
-    try { await gh(["release", "view", release.tag]); } catch { exists = false; }
-    if (!exists) {
+    let justCreated = false;
+    try {
       await gh(["release", "create", release.tag, "--title", `Model library ${release.tag}`, "--notes", "Ready-made 3D models for Wivlo, copied from the Grab3D library (CC0 1.0). Do not delete."]);
+      justCreated = true;
+    } catch { /* already exists */ }
+    if (justCreated) {
       for (let i = 0; i < 10; i++) {
         try { await gh(["release", "view", release.tag]); break; }
         catch { await wait(1000); }
@@ -83,6 +85,7 @@ export async function sync({ fetchFn = fetch, gh = ghRun, options, log = console
     try { have = new Set(JSON.parse(await gh(["release", "view", release.tag, "--json", "assets"])).assets.map((a) => a.name)); } catch { have = new Set(); }
     const todo = release.assets.filter((a) => !have.has(a.name));
     log(`${release.tag}: ${release.assets.length - todo.length} already there, ${todo.length} to add`);
+    let done = 0;
     for (let start = 0; start < todo.length; start += 20) {
       const batch = todo.slice(start, start + 20);
       const files = [];
@@ -107,13 +110,15 @@ export async function sync({ fetchFn = fetch, gh = ghRun, options, log = console
       if (files.length) {
         await withRetry(() => gh(["release", "upload", release.tag, ...files, "--clobber"]));
         uploaded += files.length;
+        done += files.length;
+        log(`${release.tag}: ${done}/${todo.length} added`);
         for (const f of files) fs.rmSync(f, { force: true });
       }
     }
   }
   fs.writeFileSync(previous, JSON.stringify(catalogFile(entries, { source: "wivlo-library" })));
   fs.rmSync(tmp, { recursive: true, force: true });
-  log(`Uploaded ${uploaded} files. ${failures.length} failed.`);
+  log(`Done. Uploaded ${uploaded} files. ${failures.length} failed.`);
   if (failures.length) log(failures.slice(0, 30).join("\n"));
   return { entries: entries.length, uploaded, failures, repo };
 }
