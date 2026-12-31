@@ -69,30 +69,38 @@ export async function sync({ fetchFn = fetch, gh = ghRun, options, log = console
   const failures = [];
   let uploaded = 0;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "wivlo-lib-"));
-
   const { stdout: headSha } = await run("git", ["rev-parse", "HEAD"]);
 
-  for (const release of plan) {
-    // Create and push git tag
-    try { await run("git", ["tag", "-f", release.tag, headSha.trim()]); } catch (e) { log(`${release.tag}: tag create: ${e.stderr || e.message}`); }
-    try { await run("git", ["push", "origin", release.tag, "--force"]); } catch (e) { log(`${release.tag}: tag push: ${e.stderr || e.message}`); }
+  for (let ri = 0; ri < plan.length; ri++) {
+    const release = plan[ri];
 
-    // Create release
+    // Check if release already exists (1 API call)
+    let releaseAssets = null;
     try {
-      await gh(["release", "create", release.tag, "--title", `Model library ${release.tag}`, "--notes", "Ready-made 3D models for Wivlo, copied from the Grab3D library (CC0 1.0). Do not delete."]);
-    } catch (e) { log(`${release.tag}: create failed: ${(e.stderr || e.stdout || e.message).slice(0, 300)}`); }
+      releaseAssets = JSON.parse(await gh(["release", "view", release.tag, "--json", "assets"]));
+    } catch { /* doesn't exist yet */ }
 
-    // Wait until release is actually ready
-    let releaseReady = false;
-    for (let i = 0; i < 15; i++) {
-      try { await gh(["release", "view", release.tag]); releaseReady = true; break; }
-      catch { await wait(1000); }
+    if (!releaseAssets) {
+      // Create git tag + push
+      try { await run("git", ["tag", "-f", release.tag, headSha.trim()]); } catch {}
+      try { await run("git", ["push", "origin", release.tag, "--force"]); } catch {}
+
+      // Create release
+      try {
+        await gh(["release", "create", release.tag, "--title", `Model library ${release.tag}`, "--notes", "Ready-made 3D models for Wivlo, copied from the Grab3D library (CC0 1.0). Do not delete."]);
+      } catch (e) { log(`${release.tag}: create: ${(e.stderr || e.message).slice(0, 200)}`); }
+
+      // Poll until ready
+      let releaseReady = false;
+      for (let i = 0; i < 15; i++) {
+        try { releaseAssets = JSON.parse(await gh(["release", "view", release.tag, "--json", "assets"])); releaseReady = true; break; }
+        catch { await wait(1000); }
+      }
+      if (!releaseReady) throw new Error(`Could not verify release ${release.tag}.`);
     }
-    if (!releaseReady) throw new Error(`Could not verify release ${release.tag} exists.`);
 
     // Check what's already uploaded
-    let have = new Set();
-    try { have = new Set(JSON.parse(await gh(["release", "view", release.tag, "--json", "assets"])).assets.map((a) => a.name)); } catch { have = new Set(); }
+    const have = new Set(releaseAssets.assets.map((a) => a.name));
     const todo = release.assets.filter((a) => !have.has(a.name));
     log(`${release.tag}: ${release.assets.length - todo.length} already there, ${todo.length} to add`);
 
@@ -127,7 +135,11 @@ export async function sync({ fetchFn = fetch, gh = ghRun, options, log = console
         for (const f of files) fs.rmSync(f, { force: true });
       }
     }
+
+    // Pause between releases to avoid rate limiting
+    if (ri < plan.length - 1) await wait(2000);
   }
+
   fs.writeFileSync(previous, JSON.stringify(catalogFile(entries, { source: "wivlo-library" })));
   fs.rmSync(tmp, { recursive: true, force: true });
   log(`Done. Uploaded ${uploaded} files. ${failures.length} failed.`);
