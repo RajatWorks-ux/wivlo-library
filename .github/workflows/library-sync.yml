@@ -1,0 +1,36 @@
+name: Sync model library
+
+on:
+  workflow_dispatch:
+    inputs:
+      variants:
+        description: "Which files to copy: light (small, recommended) or light,full"
+        default: "light"
+      limit:
+        description: "Only copy this many models to test (0 means all)"
+        default: "0"
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Copy models into GitHub releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node scripts/library-sync.mjs --variants "${{ inputs.variants }}" --limit "${{ inputs.limit }}"
+      - name: Save the catalog
+        run: |
+          git config user.name "wivlo-library"
+          git config user.email "wivlo-library@users.noreply.github.com"
+          git add library/catalog.json
+          git diff --cached --quiet || git commit -m "Update model library catalog"
+          git push
