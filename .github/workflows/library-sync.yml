@@ -4,33 +4,56 @@ on:
   workflow_dispatch:
     inputs:
       variants:
-        description: "Which files to copy: light (small, recommended) or light,full"
-        default: "light"
+        description: Select the model variants to copy
+        type: choice
+        options:
+          - light
+          - light,full
+        default: light
+        required: true
       limit:
-        description: "Only copy this many models to test (0 means all)"
+        description: Number of models to copy, with 0 meaning all models
+        type: string
         default: "0"
+        required: true
 
 permissions:
   contents: write
+
+concurrency:
+  group: wivlo-library-sync
+  cancel-in-progress: false
 
 jobs:
   sync:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
+      - name: Validate inputs
+        env:
+          LIBRARY_LIMIT: ${{ inputs.limit }}
+        run: |
+          if ! [[ "$LIBRARY_LIMIT" =~ ^[0-9]+$ ]]; then
+            echo "The model limit must be a non-negative whole number."
+            exit 1
+          fi
       - name: Copy models into GitHub releases
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-        run: node scripts/library-sync.mjs --variants "${{ inputs.variants }}" --limit "${{ inputs.limit }}"
+          LIBRARY_VARIANTS: ${{ inputs.variants }}
+          LIBRARY_LIMIT: ${{ inputs.limit }}
+        run: node scripts/library-sync.mjs --variants "$LIBRARY_VARIANTS" --limit "$LIBRARY_LIMIT"
       - name: Save the catalog
         run: |
           git config user.name "wivlo-library"
           git config user.email "wivlo-library@users.noreply.github.com"
           git add library/catalog.json
-          git diff --cached --quiet || git commit -m "Update model library catalog"
-          git push
+          if ! git diff --cached --quiet; then
+            git commit -m "Update model library catalog"
+            git push
+          fi
