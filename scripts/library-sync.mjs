@@ -70,19 +70,30 @@ export async function sync({ fetchFn = fetch, gh = ghRun, options, log = console
   let uploaded = 0;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "wivlo-lib-"));
   for (const release of plan) {
+    // Create git tag (gh release create requires it)
+    try { await run("git", ["tag", release.tag]); } catch { /* tag already exists */ }
+    try { await run("git", ["push", "origin", release.tag]); } catch { /* already pushed */ }
+
+    // Create release
     try {
       await gh(["release", "create", release.tag, "--title", `Model library ${release.tag}`, "--notes", "Ready-made 3D models for Wivlo, copied from the Grab3D library (CC0 1.0). Do not delete."]);
     } catch (e) { log(`${release.tag}: create said "${e.message.slice(0, 120)}"`); }
+
+    // Wait until release is actually ready
     let releaseReady = false;
     for (let i = 0; i < 15; i++) {
       try { await gh(["release", "view", release.tag]); releaseReady = true; break; }
       catch { await wait(1000); }
     }
-    if (!releaseReady) throw new Error(`Could not verify release ${release.tag} exists. Check gh auth and tag permissions.`);
+    if (!releaseReady) throw new Error(`Could not verify release ${release.tag} exists.`);
+
+    // Check what's already uploaded
     let have = new Set();
     try { have = new Set(JSON.parse(await gh(["release", "view", release.tag, "--json", "assets"])).assets.map((a) => a.name)); } catch { have = new Set(); }
     const todo = release.assets.filter((a) => !have.has(a.name));
     log(`${release.tag}: ${release.assets.length - todo.length} already there, ${todo.length} to add`);
+
+    // Upload in batches of 20
     let done = 0;
     for (let start = 0; start < todo.length; start += 20) {
       const batch = todo.slice(start, start + 20);
